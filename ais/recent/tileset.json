@@ -19,13 +19,14 @@
     ],
     "min_zoom_simplified": 4,
     "max_zoom_simplified": 7,
-    "is_point_like": false,
+    "is_point_like": true,
     "dimensions": [
-      "hours"
+      "minutes"
     ],
     "measures": [
       "mmsi",
-      "mean_speed_knots"
+      "mean_speed_knots",
+      "distance_km"
     ],
     "passthrough": [
       "label"

@@ -4,8 +4,9 @@ The data behind mapso's *Vessel tracks* example
 ([examples/17_click_to_track.py](https://github.com/abrichardson00/mapso/blob/main/examples/17_click_to_track.py)):
 AIS positions broadcast in US waters from 2023-06-01 to 2023-06-05.
 
-- `recent/` - a mapso tile set: every vessel's track over the last 12 hours that it moved
-  (~16,000 vessels, ~100,000 hourly pieces, each with its `hours`). Read it
+- `recent/` - a mapso tile set: every vessel's track over the last 2 hours that it moved
+  (~12,000 vessels, ~128,000 5-minute pieces, each with its `minutes` since the window's
+  start and `distance_km`). Read it
   with `Map.add_tiles("recent", "https://raw.githubusercontent.com/abrichardson00/mapso-example-data/main/ais/recent")`.
 - `vessels.parquet` - one row per vessel (~29,000): its last position, name, type, IMO,
   length, speed and distance sailed over the five days, sorted by `mmsi` in 2048-row

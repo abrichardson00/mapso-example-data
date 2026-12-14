@@ -8,7 +8,7 @@ From five days of public AIS (mapso's examples/example_data.py downloads each da
 zipped, and caches the positions in mapso's data/large/ais/) it writes:
 
 - recent/    a mapso tile set (Map.export_tiles): every vessel's track over the LAST
-             12 HOURS (the map's base layer), in hourly pieces with their hour.
+             2 HOURS (the map's base layer), in 5-minute pieces with their `minutes`.
 - vessels.parquet  one row per vessel - its last position, name, type, IMO, speed and
              distance sailed - sorted by MMSI in small row groups, so the vessels a
              selection names cost a row group each.
@@ -33,7 +33,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -49,7 +49,8 @@ DAYS = [(FIRST_DAY + timedelta(days=i)).isoformat() for i in range(N_DAYS)]
 TRACK_CHUNKS = 16  # the raw tracks are built this many groups of vessels at a time
 TRACK_FILES = 5  # tracks are split by MMSI range into this many files (~15 MB each)
 TRACK_ROW_GROUP = 2048  # rows per row group: ~120 vessels' pieces each
-RECENT_HOURS = 12  # the base layer: every vessel's last this-many hours
+RECENT_HOURS = 2  # the base layer: every vessel's last this-many hours ...
+RECENT_PIECE_MINUTES = 5  # ... in pieces this long (the steps of its fade)
 SIMPLIFY_DEG = 0.0002  # ~20 m
 PRECISION_DEG = 0.0001  # ~10 m
 
@@ -150,15 +151,23 @@ def build(out: Path) -> Path:
     con.execute("CREATE TEMP TABLE labels AS SELECT mmsi, label FROM vessels")
     con.execute(f"CREATE TEMP TABLE pieces AS {tracks_sql(tracks, 'labels')}")
 
-    # the base layer: the last RECENT_HOURS of every track that moved, as a tile set;
-    # `hours` (12 values, so a dimension: tiles keep each hour's pieces apart) lets the
-    # map fade a track out back in time. No vessel type: the label names it, and as a
-    # second dimension it more than doubled the coarse tiles
-    first_recent = 24 * N_DAYS - RECENT_HOURS
+    # the base layer: every vessel's track over the last RECENT_HOURS, cut into
+    # RECENT_PIECE_MINUTES pieces straight from the positions (the hourly pieces above made
+    # a 12-step fade, and over 12 hours a vessel's silences left many tracks starting
+    # mid-fade). `minutes` (since the window's start; 24 values, so a dimension: tiles keep
+    # each step's pieces apart) lets the map fade and thin a track back in time. No vessel
+    # type: the label names it, and as a second dimension it doubled the coarse tiles
+    window_start = datetime.fromisoformat(DAYS[-1]) + timedelta(hours=24 - RECENT_HOURS)
+    recent_positions = f"(SELECT * FROM {positions} WHERE time >= TIMESTAMP '{window_start}')"
     builder.add_data("recent", f"""
-        SELECT p.mmsi, p.label, p.mean_speed_knots, p.hours, p.geometry
-        FROM pieces p
-        WHERE p.hours >= {first_recent} AND ST_GeometryType(p.geometry) <> 'POINT'
+        SELECT t.mmsi, l.label, round(t.mean_speed_knots, 1) AS mean_speed_knots,
+               round(t.distance_km, 2) AS distance_km,
+               CAST(epoch(t.time - TIMESTAMP '{window_start}') / 60 AS INTEGER) AS minutes,
+               ST_ReducePrecision(ST_SimplifyPreserveTopology(t.geometry, {SIMPLIFY_DEG}),
+                                  {PRECISION_DEG}) AS geometry
+        FROM ({ais_tracks_sql(recent_positions, f"{RECENT_PIECE_MINUTES} minutes")}) t
+        JOIN labels l USING (mmsi)
+        WHERE ST_GeometryType(t.geometry) <> 'POINT'
     """, override_big_data_warning=True)
     builder.export_tiles("recent", out / "recent")
     # each vessel to one of TRACK_FILES files by MMSI range, cut where the running row
