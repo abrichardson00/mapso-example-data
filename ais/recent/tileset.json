@@ -1,0 +1,36 @@
+{
+  "format": "mapso-tileset",
+  "version": 1,
+  "name": "recent",
+  "storage": "geoparquet",
+  "layout": {
+    "parquet_files": {
+      "full": "full.parquet",
+      "4": "z4.parquet",
+      "5": "z5.parquet",
+      "6": "z6.parquet",
+      "7": "z7.parquet"
+    },
+    "zoom_levels": [
+      4,
+      5,
+      6,
+      7
+    ],
+    "min_zoom_simplified": 4,
+    "max_zoom_simplified": 7,
+    "is_point_like": false,
+    "dimensions": [
+      "vessel_group"
+    ],
+    "measures": [
+      "mmsi",
+      "mean_speed_knots"
+    ],
+    "passthrough": [
+      "label"
+    ],
+    "time_bucket": {},
+    "partition_types": {}
+  }
+}

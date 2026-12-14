@@ -7,8 +7,12 @@ Build this folder's data - what mapso's Vessel tracks example
 From five days of public AIS (mapso's examples/example_data.py downloads each day, ~340 MB
 zipped, and caches the positions in mapso's data/large/ais/) it writes:
 
-- vessels/   a mapso tile set (Map.export_tiles): every vessel's LAST position in the five
-             days, with its name, type, IMO, speed and distance sailed.
+- recent/    a mapso tile set (Map.export_tiles): every vessel's track over the LAST
+             12 HOURS (the map's base layer), coloured by vessel type.
+- vessels.parquet  one row per vessel - its last position, name, type, IMO, speed and
+             distance sailed - sorted by MMSI in small row groups, so the vessels a
+             selection names cost a row group each.
+- activity.parquet vessels broadcasting per hour (the time histogram's bars).
 - tracks/    every vessel's track in hourly pieces (GeoParquet), built across the whole
              window (a leg runs on past midnight), split BY VESSEL into five files of
              consecutive MMSI ranges (tracks_0.parquet ... tracks_4.parquet, ~15 MB
@@ -19,7 +23,7 @@ zipped, and caches the positions in mapso's data/large/ais/) it writes:
              split only wins for a window of about one day.) Geometry is simplified to
              ~20 m and snapped to a ~10 m grid.
 
-Only those two are replaced; README.md and this script stay. Needs a mapso checkout next
+Only those are replaced; README.md and this script stay. Needs a mapso checkout next
 to this repository, or MAPSO_REPO=/path/to/mapso. To try a build in the browser before
 pushing it, mapso's scripts/check_vessel_tracks.py serves this folder to the exported page.
 """
@@ -45,6 +49,7 @@ DAYS = [(FIRST_DAY + timedelta(days=i)).isoformat() for i in range(N_DAYS)]
 TRACK_CHUNKS = 16  # the raw tracks are built this many groups of vessels at a time
 TRACK_FILES = 5  # tracks are split by MMSI range into this many files (~15 MB each)
 TRACK_ROW_GROUP = 2048  # rows per row group: ~120 vessels' pieces each
+RECENT_HOURS = 12  # the base layer: every vessel's last this-many hours
 SIMPLIFY_DEG = 0.0002  # ~20 m
 PRECISION_DEG = 0.0001  # ~10 m
 
@@ -130,16 +135,29 @@ def build(out: Path) -> Path:
     tracks = f"read_parquet('{raw_dir}/part_*.parquet')"
 
     out.mkdir(parents=True, exist_ok=True)
-    for old in ("vessels", "tracks"):
+    for old in ("vessels", "recent", "tracks"):  # (vessels/: an earlier points tile set)
         shutil.rmtree(out / old, ignore_errors=True)
     (out / "tracks.parquet").unlink(missing_ok=True)  # the one-day layout
 
-    vessels = vessels_sql(positions, tracks)
-    builder.add_data("vessels", vessels, override_big_data_warning=True)
-    builder.export_tiles("vessels", out / "vessels")
-
-    con.execute(f"CREATE TEMP TABLE labels AS SELECT mmsi, label FROM ({vessels})")
+    con.execute(f"CREATE TEMP TABLE vessels AS {vessels_sql(positions, tracks)}")
+    con.execute(f"""
+        COPY (SELECT mmsi, name, label, vessel_group, imo, length_m, last_seen,
+                     speed_knots, nav_status, km_sailed, longitude, latitude
+              FROM vessels ORDER BY mmsi)
+        TO '{out / "vessels.parquet"}'
+        (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {TRACK_ROW_GROUP})
+    """)
+    con.execute("CREATE TEMP TABLE labels AS SELECT mmsi, label FROM vessels")
     con.execute(f"CREATE TEMP TABLE pieces AS {tracks_sql(tracks, 'labels')}")
+
+    # the base layer: the last RECENT_HOURS of every track that moved, as a tile set
+    first_recent = 24 * N_DAYS - RECENT_HOURS
+    builder.add_data("recent", f"""
+        SELECT p.mmsi, v.vessel_group, p.label, p.mean_speed_knots, p.geometry
+        FROM pieces p JOIN vessels v USING (mmsi)
+        WHERE p.hours >= {first_recent} AND ST_GeometryType(p.geometry) <> 'POINT'
+    """, override_big_data_warning=True)
+    builder.export_tiles("recent", out / "recent")
     # each vessel to one of TRACK_FILES files by MMSI range, cut where the running row
     # count crosses an equal share - whole vessels, so a vessel's days are contiguous
     con.execute(f"""
@@ -167,8 +185,8 @@ def build(out: Path) -> Path:
         TO '{out / "activity.parquet"}' (FORMAT parquet)
     """)
 
-    for f in sorted([*(out / "vessels").iterdir(), *(out / "tracks").rglob("*.parquet"),
-                     out / "activity.parquet"]):
+    for f in sorted([*(out / "recent").iterdir(), *(out / "tracks").rglob("*.parquet"),
+                     out / "vessels.parquet", out / "activity.parquet"]):
         print(f"{f.relative_to(out)}: {f.stat().st_size / 1e6:.1f} MB")
     return out
 

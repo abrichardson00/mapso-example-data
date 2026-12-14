@@ -4,9 +4,12 @@ The data behind mapso's *Vessel tracks* example
 ([examples/17_click_to_track.py](https://github.com/abrichardson00/mapso/blob/main/examples/17_click_to_track.py)):
 AIS positions broadcast in US waters from 2023-06-01 to 2023-06-05.
 
-- `vessels/` - a mapso tile set: each of ~29,000 vessels at its last reported position,
-  with its name, type, IMO, speed and distance sailed over the five days. Read it with
-  `Map.add_tiles("vessels", "https://raw.githubusercontent.com/abrichardson00/mapso-example-data/main/ais/vessels")`.
+- `recent/` - a mapso tile set: every vessel's track over the last 12 hours that it moved
+  (~16,000 vessels, ~100,000 hourly pieces), coloured by type in the example. Read it
+  with `Map.add_tiles("recent", "https://raw.githubusercontent.com/abrichardson00/mapso-example-data/main/ais/recent")`.
+- `vessels.parquet` - one row per vessel (~29,000): its last position, name, type, IMO,
+  length, speed and distance sailed over the five days, sorted by `mmsi` in 2048-row
+  groups, so looking up a few vessels reads a row group each.
 - `tracks/tracks_0.parquet` ... `tracks_4.parquet` - every vessel's track in hourly
   pieces (GeoParquet, EPSG:4326), split by vessel into five files of consecutive MMSI
   ranges (~15 MB each), sorted by `mmsi` in 2048-row groups. A vessel's five days are
@@ -32,8 +35,9 @@ Source: [Marine Cadastre AIS](https://coast.noaa.gov/htdata/CMSP/AISDataHandler/
 ## Rebuilding
 
 `build.py` downloads the five days (~340 MB zip each, kept in mapso's `data/large/` as
-parquet) and rewrites `vessels/` and `tracks/`. It needs a mapso checkout next to this
-repository (or `MAPSO_REPO=/path/to/mapso`) and runs in its environment:
+parquet) and rewrites `recent/`, `tracks/` and the two small parquet files. It needs a
+mapso checkout next to this repository (or `MAPSO_REPO=/path/to/mapso`) and runs in its
+environment:
 
     uv run --project ../mapso python ais/build.py
 
