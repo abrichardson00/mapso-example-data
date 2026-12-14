@@ -21,6 +21,7 @@
     "max_zoom_simplified": 7,
     "is_point_like": true,
     "dimensions": [
+      "vessel_group",
       "minutes"
     ],
     "measures": [

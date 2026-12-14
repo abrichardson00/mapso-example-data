@@ -8,7 +8,9 @@ From five days of public AIS (mapso's examples/example_data.py downloads each da
 zipped, and caches the positions in mapso's data/large/ais/) it writes:
 
 - recent/    a mapso tile set (Map.export_tiles): every vessel's trajectory over the LAST
-             2 HOURS (the map's base layer), in 5-minute pieces with their `minutes`.
+             2 HOURS (the map's base layer), in 5-minute pieces with their `minutes`
+             and `vessel_group` (both tile dimensions: the map fades by one and
+             filters by the other).
 - vessels.parquet  one row per vessel - its last position, name, type, IMO, speed and
              distance sailed - sorted by MMSI in small row groups, so the vessels a
              selection names cost a row group each.
@@ -149,19 +151,20 @@ def build(out: Path) -> Path:
         TO '{out / "vessels.parquet"}'
         (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {TRAJECTORY_ROW_GROUP})
     """)
-    con.execute("CREATE TEMP TABLE labels AS SELECT mmsi, label FROM vessels")
+    con.execute("CREATE TEMP TABLE labels AS SELECT mmsi, label, vessel_group FROM vessels")
     con.execute(f"CREATE TEMP TABLE pieces AS {trajectories_sql(trajectories, 'labels')}")
 
     # the base layer: every vessel's trajectory over the last RECENT_HOURS, cut into
     # RECENT_PIECE_MINUTES pieces straight from the positions (the hourly pieces above made
     # a 12-step fade, and over 12 hours a vessel's silences left many trajectories starting
     # mid-fade). `minutes` (since the window's start; 24 values, so a dimension: tiles keep
-    # each step's pieces apart) lets the map fade and thin a trajectory back in time. No vessel
-    # type: the label names it, and as a second dimension it doubled the coarse tiles
+    # each step's pieces apart) lets the map fade and thin a trajectory back in time.
+    # `vessel_group` (10 values) is a second dimension, so the map can filter by vessel type
+    # exactly at every zoom - at the cost of larger coarse tiles
     window_start = datetime.fromisoformat(DAYS[-1]) + timedelta(hours=24 - RECENT_HOURS)
     recent_positions = f"(SELECT * FROM {positions} WHERE time >= TIMESTAMP '{window_start}')"
     builder.add_data("recent", f"""
-        SELECT t.mmsi, l.label, round(t.mean_speed_knots, 1) AS mean_speed_knots,
+        SELECT t.mmsi, l.label, l.vessel_group, round(t.mean_speed_knots, 1) AS mean_speed_knots,
                round(t.distance_km, 2) AS distance_km,
                CAST(epoch(t.time - TIMESTAMP '{window_start}') / 60 AS INTEGER) AS minutes,
                ST_ReducePrecision(ST_SimplifyPreserveTopology(t.geometry, {SIMPLIFY_DEG}),
