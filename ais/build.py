@@ -8,7 +8,7 @@ From five days of public AIS (mapso's examples/example_data.py downloads each da
 zipped, and caches the positions in mapso's data/large/ais/) it writes:
 
 - recent/    a mapso tile set (Map.export_tiles): every vessel's track over the LAST
-             12 HOURS (the map's base layer), coloured by vessel type.
+             12 HOURS (the map's base layer), in hourly pieces with their hour.
 - vessels.parquet  one row per vessel - its last position, name, type, IMO, speed and
              distance sailed - sorted by MMSI in small row groups, so the vessels a
              selection names cost a row group each.
@@ -150,11 +150,14 @@ def build(out: Path) -> Path:
     con.execute("CREATE TEMP TABLE labels AS SELECT mmsi, label FROM vessels")
     con.execute(f"CREATE TEMP TABLE pieces AS {tracks_sql(tracks, 'labels')}")
 
-    # the base layer: the last RECENT_HOURS of every track that moved, as a tile set
+    # the base layer: the last RECENT_HOURS of every track that moved, as a tile set;
+    # `hours` (12 values, so a dimension: tiles keep each hour's pieces apart) lets the
+    # map fade a track out back in time. No vessel type: the label names it, and as a
+    # second dimension it more than doubled the coarse tiles
     first_recent = 24 * N_DAYS - RECENT_HOURS
     builder.add_data("recent", f"""
-        SELECT p.mmsi, v.vessel_group, p.label, p.mean_speed_knots, p.geometry
-        FROM pieces p JOIN vessels v USING (mmsi)
+        SELECT p.mmsi, p.label, p.mean_speed_knots, p.hours, p.geometry
+        FROM pieces p
         WHERE p.hours >= {first_recent} AND ST_GeometryType(p.geometry) <> 'POINT'
     """, override_big_data_warning=True)
     builder.export_tiles("recent", out / "recent")

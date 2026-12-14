@@ -21,7 +21,7 @@
     "max_zoom_simplified": 7,
     "is_point_like": false,
     "dimensions": [
-      "vessel_group"
+      "hours"
     ],
     "measures": [
       "mmsi",

@@ -5,7 +5,7 @@ The data behind mapso's *Vessel tracks* example
 AIS positions broadcast in US waters from 2023-06-01 to 2023-06-05.
 
 - `recent/` - a mapso tile set: every vessel's track over the last 12 hours that it moved
-  (~16,000 vessels, ~100,000 hourly pieces), coloured by type in the example. Read it
+  (~16,000 vessels, ~100,000 hourly pieces, each with its `hours`). Read it
   with `Map.add_tiles("recent", "https://raw.githubusercontent.com/abrichardson00/mapso-example-data/main/ais/recent")`.
 - `vessels.parquet` - one row per vessel (~29,000): its last position, name, type, IMO,
   length, speed and distance sailed over the five days, sorted by `mmsi` in 2048-row
