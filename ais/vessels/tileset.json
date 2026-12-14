@@ -1,0 +1,43 @@
+{
+  "format": "mapso-tileset",
+  "version": 1,
+  "name": "vessels",
+  "storage": "geoparquet",
+  "layout": {
+    "parquet_files": {
+      "full": "full.parquet",
+      "4": "z4.parquet"
+    },
+    "zoom_levels": [
+      4
+    ],
+    "min_zoom_simplified": 4,
+    "max_zoom_simplified": 4,
+    "is_point_like": true,
+    "dimensions": [
+      "last_seen",
+      "nav_status",
+      "vessel_group"
+    ],
+    "measures": [
+      "mmsi",
+      "latitude",
+      "longitude",
+      "speed_knots",
+      "course",
+      "length_m",
+      "n_positions",
+      "km_today"
+    ],
+    "passthrough": [
+      "vessel_name",
+      "imo",
+      "name",
+      "label"
+    ],
+    "time_bucket": {
+      "last_seen": "hour"
+    },
+    "partition_types": {}
+  }
+}
