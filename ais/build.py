@@ -158,7 +158,17 @@ def build(out: Path) -> Path:
             (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {TRACK_ROW_GROUP})
         """)
 
-    for f in sorted([*(out / "vessels").iterdir(), *(out / "tracks").rglob("*.parquet")]):
+    # vessels under way per hour (a vessel with a track piece in it): 120 rows, the time
+    # slider's histogram - computing it in the browser would read a column out of every
+    # row group of the track files
+    con.execute(f"""
+        COPY (SELECT hours, count(DISTINCT mmsi) AS vessels FROM pieces
+              WHERE hours BETWEEN 0 AND {24 * N_DAYS - 1} GROUP BY hours ORDER BY hours)
+        TO '{out / "activity.parquet"}' (FORMAT parquet)
+    """)
+
+    for f in sorted([*(out / "vessels").iterdir(), *(out / "tracks").rglob("*.parquet"),
+                     out / "activity.parquet"]):
         print(f"{f.relative_to(out)}: {f.stat().st_size / 1e6:.1f} MB")
     return out
 

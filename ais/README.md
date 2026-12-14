@@ -14,6 +14,9 @@ AIS positions broadcast in US waters from 2023-06-01 to 2023-06-05.
   about one row group per vessel instead of the files. Each piece carries its
   `start_time`/`end_time` and `hours` since the start, for a time window.
 
+- `activity.parquet` - vessels under way per hour (`hours` since 2023-06-01 00:00 UTC,
+  `vessels`): 120 rows, the histogram behind the example's time slider.
+
 Tracks are split into legs where a vessel went silent for over an hour or jumped further
 than it could have sailed (a bad GPS fix). They are built across the whole five days,
 so a leg runs on past midnight, then simplified to ~20 m with coordinates trimmed to
