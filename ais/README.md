@@ -1,30 +1,39 @@
-# AIS: one day of vessel traffic in US waters
+# AIS: five days of vessel traffic in US waters
 
 The data behind mapso's *Vessel tracks* example
 ([examples/17_click_to_track.py](https://github.com/abrichardson00/mapso/blob/main/examples/17_click_to_track.py)):
-AIS positions broadcast in US waters on 2023-06-01.
+AIS positions broadcast in US waters from 2023-06-01 to 2023-06-05.
 
-- `vessels/` - a mapso tile set: each of ~20,000 vessels at its last reported position
-  that day, with its name, type, IMO, speed and distance sailed. Read it with
+- `vessels/` - a mapso tile set: each of ~29,000 vessels at its last reported position,
+  with its name, type, IMO, speed and distance sailed over the five days. Read it with
   `Map.add_tiles("vessels", "https://raw.githubusercontent.com/abrichardson00/mapso-example-data/main/ais/vessels")`.
-- `tracks.parquet` - each vessel's track that day in hourly pieces (GeoParquet,
-  EPSG:4326), sorted by `mmsi` in 2048-row groups, so `WHERE mmsi = ...` over HTTP reads
-  the footer and one row group (about 200 KB) instead of the 28 MB file.
+- `tracks/tracks_0.parquet` ... `tracks_4.parquet` - every vessel's track in hourly
+  pieces (GeoParquet, EPSG:4326), split by vessel into five files of consecutive MMSI
+  ranges (~15 MB each), sorted by `mmsi` in 2048-row groups. A vessel's five days are
+  therefore contiguous, and `WHERE mmsi IN (...)` over HTTP reads each file's footer and
+  about one row group per vessel instead of the files. Each piece carries its
+  `start_time`/`end_time` and `hours` since the start, for a time window.
 
 Tracks are split into legs where a vessel went silent for over an hour or jumped further
-than it could have sailed (a bad GPS fix), simplified to ~5 m with coordinates trimmed to
-~1 m.
+than it could have sailed (a bad GPS fix). They are built across the whole five days,
+so a leg runs on past midnight, then simplified to ~20 m with coordinates trimmed to
+~10 m.
+
+Why by vessel and not by day: the example fetches up to ten vessels' tracks at once. Split
+by day, each vessel sits in five places, and the same ten cost 2.5 times the requests and
+bytes. A day split only wins for a window of about a day.
 
 Source: [Marine Cadastre AIS](https://coast.noaa.gov/htdata/CMSP/AISDataHandler/)
 (NOAA / BOEM), public domain.
 
 ## Rebuilding
 
-`build.py` downloads the day (~340 MB zip, cached in mapso's `data/large/`) and rewrites
-`vessels/` and `tracks.parquet`. It needs a mapso checkout next to this repository (or
-`MAPSO_REPO=/path/to/mapso`) and runs in its environment:
+`build.py` downloads the five days (~340 MB zip each, kept in mapso's `data/large/` as
+parquet) and rewrites `vessels/` and `tracks/`. It needs a mapso checkout next to this
+repository (or `MAPSO_REPO=/path/to/mapso`) and runs in its environment:
 
     uv run --project ../mapso python ais/build.py
 
 Rebuild after a mapso change to the tile set format (`tileset.json`'s version) or to how
-tiles are built.
+tiles are built. Keep every file under GitHub's 50 MB warning, and out of Git LFS
+(raw.githubusercontent.com serves an LFS pointer, not the file).

@@ -27,7 +27,7 @@
       "course",
       "length_m",
       "n_positions",
-      "km_today"
+      "km_sailed"
     ],
     "passthrough": [
       "vessel_name",
@@ -36,7 +36,7 @@
       "label"
     ],
     "time_bucket": {
-      "last_seen": "hour"
+      "last_seen": "day"
     },
     "partition_types": {}
   }

@@ -4,15 +4,20 @@ Build this folder's data - what mapso's Vessel tracks example
 
     uv run --project ../mapso python ais/build.py [out_dir]   # default: this folder
 
-From one day of public AIS (mapso's examples/example_data.py: `ais`, `ais_tracks`,
-downloaded and cached in mapso's data/large/ on first use) it writes:
+From five days of public AIS (mapso's examples/example_data.py downloads each day, ~340 MB
+zipped, and caches the positions in mapso's data/large/ais/) it writes:
 
-- vessels/        a mapso tile set (Map.export_tiles): every vessel's LAST position of the
-                  day, with its name, type, IMO, speed and distance sailed.
-- tracks.parquet  every vessel's hourly track pieces (GeoParquet), sorted by MMSI in small
-                  row groups, so `WHERE mmsi = ...` over HTTP fetches the footer and one
-                  row group, not the file. Geometry is simplified to ~5 m and coordinates
-                  trimmed to ~1 m, which keeps it well under GitHub's 50 MB warning.
+- vessels/   a mapso tile set (Map.export_tiles): every vessel's LAST position in the five
+             days, with its name, type, IMO, speed and distance sailed.
+- tracks/    every vessel's track in hourly pieces (GeoParquet), built across the whole
+             window (a leg runs on past midnight), split BY VESSEL into five files of
+             consecutive MMSI ranges (tracks_0.parquet ... tracks_4.parquet, ~15 MB
+             each), sorted by MMSI in small row groups. So a vessel's five days are
+             contiguous: `WHERE mmsi IN (...)` over HTTP fetches each file's footer and one
+             row group per vessel. (Split by day instead, the same ten vessels cost 2.5x
+             the requests and bytes, since each vessel then sits in five places; a day
+             split only wins for a window of about one day.) Geometry is simplified to
+             ~20 m and snapped to a ~10 m grid.
 
 Only those two are replaced; README.md and this script stay. Needs a mapso checkout next
 to this repository, or MAPSO_REPO=/path/to/mapso. To try a build in the browser before
@@ -24,6 +29,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -32,15 +38,19 @@ if not (MAPSO / "examples" / "example_data.py").exists():
     raise SystemExit(f"no mapso checkout at {MAPSO}: clone it next to this repository "
                      "or set MAPSO_REPO")
 sys.path.insert(0, str(MAPSO / "examples"))
-from example_data import dataset
+from example_data import LARGE_DIR, ais_positions, ais_tracks_sql
 
+FIRST_DAY, N_DAYS = date(2023, 6, 1), 5
+DAYS = [(FIRST_DAY + timedelta(days=i)).isoformat() for i in range(N_DAYS)]
+TRACK_CHUNKS = 16  # the raw tracks are built this many groups of vessels at a time
+TRACK_FILES = 5  # tracks are split by MMSI range into this many files (~15 MB each)
 TRACK_ROW_GROUP = 2048  # rows per row group: ~120 vessels' pieces each
-SIMPLIFY_DEG = 0.00005  # ~5 m
-PRECISION_DEG = 0.00001  # ~1 m
+SIMPLIFY_DEG = 0.0002  # ~20 m
+PRECISION_DEG = 0.0001  # ~10 m
 
 
 def vessels_sql(positions: str, tracks: str) -> str:
-    """One row per vessel: its last position of the day and what it is."""
+    """One row per vessel: its last position in the window and what it is."""
     return f"""
         WITH last AS (
             SELECT
@@ -51,20 +61,20 @@ def vessels_sql(positions: str, tracks: str) -> str:
                 arg_max(speed_knots, time) AS speed_knots,
                 arg_max(course, time) AS course,
                 arg_max(nav_status, time) AS nav_status,
-                any_value(vessel_name) AS vessel_name,
-                nullif(any_value(imo), 'IMO0000000') AS imo,
-                any_value(vessel_group) AS vessel_group,
+                arg_max(vessel_name, time) AS vessel_name,
+                nullif(arg_max(imo, time), 'IMO0000000') AS imo,
+                arg_max(vessel_group, time) AS vessel_group,
                 max(length_m) AS length_m,
                 count(*) AS n_positions
-            FROM read_parquet('{positions}')
+            FROM {positions}
             GROUP BY mmsi
         ), sailed AS (
-            SELECT mmsi, round(sum(distance_km), 1) AS km_today
-            FROM read_parquet('{tracks}') GROUP BY mmsi
+            SELECT mmsi, round(sum(distance_km), 1) AS km_sailed
+            FROM {tracks} GROUP BY mmsi
         )
         SELECT
             last.*,
-            coalesce(sailed.km_today, 0) AS km_today,
+            coalesce(sailed.km_sailed, 0) AS km_sailed,
             coalesce(vessel_name, 'MMSI ' || mmsi) AS name,
             -- the map label: name, then type (and IMO, when it has one)
             coalesce(vessel_name, 'MMSI ' || mmsi) || chr(10) || vessel_group
@@ -73,42 +83,82 @@ def vessels_sql(positions: str, tracks: str) -> str:
     """
 
 
-def tracks_sql(tracks: str) -> str:
+def tracks_sql(tracks: str, labels: str) -> str:
+    """The published pieces: lean columns, simplified geometry, the end point (so a label
+    can sit at the end of a time window's track without the spatial extension), the
+    vessel's label, and `hours` since the window's start (for a colour ramp)."""
     return f"""
         SELECT
-            mmsi,
-            CAST(hour(time) AS INTEGER) AS hour,
-            start_time,
-            end_time,
-            n_positions,
-            round(mean_speed_knots, 1) AS mean_speed_knots,
-            round(max_speed_knots, 1) AS max_speed_knots,
-            round(distance_km, 2) AS distance_km,
-            ST_ReducePrecision(ST_SimplifyPreserveTopology(geometry, {SIMPLIFY_DEG}),
+            t.mmsi,
+            t.time,
+            CAST(epoch(t.time - TIMESTAMP '{DAYS[0]}') / 3600 AS INTEGER) AS hours,
+            t.start_time,
+            t.end_time,
+            round(t.mean_speed_knots, 1) AS mean_speed_knots,
+            round(t.distance_km, 2) AS distance_km,
+            round(ST_X(ST_EndPoint(t.geometry)), 5) AS end_lon,
+            round(ST_Y(ST_EndPoint(t.geometry)), 5) AS end_lat,
+            l.label,
+            ST_ReducePrecision(ST_SimplifyPreserveTopology(t.geometry, {SIMPLIFY_DEG}),
                                {PRECISION_DEG}) AS geometry
-        FROM read_parquet('{tracks}')
-        ORDER BY mmsi, start_time
+        FROM {tracks} t JOIN {labels} l USING (mmsi)
     """
 
 
 def build(out: Path) -> Path:
     from mapso.map import Map
+    from mapso.map.helpers import ensure_spatial
 
-    positions, tracks = dataset("ais"), dataset("ais_tracks")
-    out.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(out / "vessels", ignore_errors=True)
-    (out / "tracks.parquet").unlink(missing_ok=True)
-
+    positions = "read_parquet([" + ", ".join(f"'{p}'" for p in ais_positions(DAYS)) + "])"
     builder = Map()
-    builder.add_data("vessels", vessels_sql(positions, tracks))
+    con = ensure_spatial(builder.duckdb_con)  # (the track SQL is ST_* throughout)
+
+    # tracks across the whole window, cached next to the positions. Built in chunks of
+    # vessels (a vessel's track depends only on its own positions): in one query the
+    # per-piece point lists of 44M positions exhaust memory - they can't spill
+    raw_dir = LARGE_DIR / "ais" / f"tracks_{DAYS[0]}_{DAYS[-1]}"
+    if not (raw_dir / "done").exists():
+        shutil.rmtree(raw_dir, ignore_errors=True)
+        raw_dir.mkdir(parents=True)
+        for k in range(TRACK_CHUNKS):
+            print(f"building tracks for {DAYS[0]} .. {DAYS[-1]}: chunk {k + 1}/{TRACK_CHUNKS}",
+                  flush=True)
+            chunk = f"(SELECT * FROM {positions} WHERE mmsi % {TRACK_CHUNKS} = {k})"
+            con.execute(f"COPY ({ais_tracks_sql(chunk)}) TO '{raw_dir / f'part_{k}.parquet'}' "
+                        "(FORMAT parquet, COMPRESSION zstd)")
+        (raw_dir / "done").touch()
+    tracks = f"read_parquet('{raw_dir}/part_*.parquet')"
+
+    out.mkdir(parents=True, exist_ok=True)
+    for old in ("vessels", "tracks"):
+        shutil.rmtree(out / old, ignore_errors=True)
+    (out / "tracks.parquet").unlink(missing_ok=True)  # the one-day layout
+
+    vessels = vessels_sql(positions, tracks)
+    builder.add_data("vessels", vessels, override_big_data_warning=True)
     builder.export_tiles("vessels", out / "vessels")
 
-    builder.duckdb_con.execute(f"""
-        COPY ({tracks_sql(tracks)}) TO '{out / "tracks.parquet"}'
-        (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {TRACK_ROW_GROUP})
+    con.execute(f"CREATE TEMP TABLE labels AS SELECT mmsi, label FROM ({vessels})")
+    con.execute(f"CREATE TEMP TABLE pieces AS {tracks_sql(tracks, 'labels')}")
+    # each vessel to one of TRACK_FILES files by MMSI range, cut where the running row
+    # count crosses an equal share - whole vessels, so a vessel's days are contiguous
+    con.execute(f"""
+        CREATE TEMP TABLE file_of AS
+        SELECT mmsi, least(CAST(floor((sum(n) OVER (ORDER BY mmsi) - n)
+                                      / sum(n) OVER () * {TRACK_FILES}) AS INTEGER),
+                           {TRACK_FILES - 1}) AS file
+        FROM (SELECT mmsi, count(*) AS n FROM pieces GROUP BY mmsi)
     """)
+    (out / "tracks").mkdir(parents=True)
+    for k in range(TRACK_FILES):
+        con.execute(f"""
+            COPY (SELECT p.* FROM pieces p JOIN file_of USING (mmsi) WHERE file = {k}
+                  ORDER BY mmsi, start_time)
+            TO '{out / "tracks" / f"tracks_{k}.parquet"}'
+            (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE {TRACK_ROW_GROUP})
+        """)
 
-    for f in [*sorted((out / "vessels").iterdir()), out / "tracks.parquet"]:
+    for f in sorted([*(out / "vessels").iterdir(), *(out / "tracks").rglob("*.parquet")]):
         print(f"{f.relative_to(out)}: {f.stat().st_size / 1e6:.1f} MB")
     return out
 
