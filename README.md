@@ -8,7 +8,7 @@ file it needs, never the whole file.
 
 | folder | example | what |
 |---|---|---|
-| [`ais/`](ais/) | [Vessel tracks](https://abrichardson00.github.io/mapso/examples/vessels/marimo/) | five days of AIS vessel positions in US waters |
+| [`ais/`](ais/) | [Vessel trajectories](https://abrichardson00.github.io/mapso/examples/vessels/marimo/) | five days of AIS vessel positions in US waters |
 
 Each folder has a `build.py` that regenerates it from public sources, using mapso.
 Files stay under GitHub's 50 MB warning and out of Git LFS (raw.githubusercontent.com
